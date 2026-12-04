@@ -25,6 +25,7 @@ RUN set -eux; \
 
 COPY --from=wrap-build /out/artex-exec-wrap /usr/local/bin/artex-exec-wrap
 RUN chmod 0755 /usr/local/bin/artex-exec-wrap
+RUN chown root:root /usr/bin/nmap && chmod 4755 /usr/bin/nmap
 
 USER 10001:10001
 WORKDIR /workspace

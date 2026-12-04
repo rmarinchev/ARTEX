@@ -598,7 +598,7 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 			"HostConfig": map[string]any{
 				"ReadonlyRootfs": true,
 				"CapDrop":        []string{"ALL"},
-				"SecurityOpt":    []string{"no-new-privileges:true"},
+				"CapAdd":         []string{"NET_RAW"},
 				"PidsLimit":      int64(512),
 				"Memory":         int64(2 << 30),
 				"NanoCpus":       int64(2_000_000_000),
@@ -612,6 +612,10 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 		}
 		wid, err := b.createContainer(ctx, workerName, workerSpec)
 		if err != nil {
+			return nil, err
+		}
+		if err := b.connectNetwork(ctx, b.cfg.EgressNet, wid); err != nil {
+			b.removeContainer(ctx, wid)
 			return nil, err
 		}
 		if err := b.startContainer(ctx, wid); err != nil {
