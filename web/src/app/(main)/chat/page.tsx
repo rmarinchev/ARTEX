@@ -662,6 +662,7 @@ function ChatView({
   // ---- transcript auto-scroll (open → bottom; stick to bottom unless scrolled up) ----
   const contentRef = React.useRef<HTMLDivElement | null>(null);
   const atBottomRef = React.useRef(true);
+  const lastTopRef = React.useRef(0);
   const viewport = React.useCallback(
     () => (contentRef.current?.closest('[data-slot="scroll-area-viewport"]') as HTMLElement | null) ?? null,
     [],
@@ -695,8 +696,13 @@ function ChatView({
     if (!vp) return;
     const onScroll = () => {
       if (approvalFocus.state && !focusHistory.ready) return;
-      atBottomRef.current = vp.scrollTop + vp.clientHeight >= vp.scrollHeight - 60;
-      if (vp.scrollTop <= 80) void loadEarlier(); // near top → pull an older page
+      // Content can grow between a programmatic scroll and its scroll event, so "not near the
+      // bottom" alone does not mean the user left it. Only an upward scroll unpins.
+      const top = vp.scrollTop;
+      if (top + vp.clientHeight >= vp.scrollHeight - 60) atBottomRef.current = true;
+      else if (top < lastTopRef.current) atBottomRef.current = false;
+      lastTopRef.current = top;
+      if (top <= 80) void loadEarlier(); // near top → pull an older page
     };
     vp.addEventListener("scroll", onScroll, { passive: true });
     return () => vp.removeEventListener("scroll", onScroll);
@@ -708,6 +714,7 @@ function ChatView({
     if (vp) {
       vp.scrollTop = vp.scrollHeight;
       atBottomRef.current = true;
+      lastTopRef.current = vp.scrollTop;
     }
   }, [conv.id, viewport]);
   // new activity → stick to bottom only if the user is already pinned there
@@ -717,6 +724,19 @@ function ChatView({
     const vp = viewport();
     if (vp) vp.scrollTop = vp.scrollHeight;
   }, [messages, running, viewport, approvalFocus.state]);
+  // The transcript keeps growing after the effects above (markdown, tool blocks, late renders),
+  // which left a reopened chat short of the bottom. Re-pin on every size change while pinned.
+  React.useEffect(() => {
+    const el = contentRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => {
+      if (approvalFocus.state || !atBottomRef.current) return;
+      const vp = viewport();
+      if (vp) vp.scrollTop = vp.scrollHeight;
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [viewport, approvalFocus.state]);
 
   // Per-conversation token total, live — same accounting as the main-agent
   // console: completed runs' `result` sum + the in-progress run's latest `usage`.
