@@ -1251,8 +1251,13 @@ export const api = {
 
   // ---- conversations (chat page) ----
   conversations: () => get<{ conversations: Conversation[] }>("/conversations").then((r) => arr(r.conversations)),
-  createConversation: (agent_key: string, title = "", llm_profile_id?: number | null) =>
-    post<Conversation>("/conversations", { agent_key, title, llm_profile_id: llm_profile_id ?? null }),
+  createConversation: (agent_key: string, title = "", llm_profile_id?: number | null, target_gate?: boolean) =>
+    post<Conversation>("/conversations", {
+      agent_key,
+      title,
+      llm_profile_id: llm_profile_id ?? null,
+      target_gate: target_gate ?? false,
+    }),
   updateConversation: (id: number, input: { title?: string; pinned?: boolean; target_gate?: boolean }) =>
     patch<Conversation>(`/conversations/${id}`, input),
   setConversationTargetGate: (id: number, targetGate: boolean) =>

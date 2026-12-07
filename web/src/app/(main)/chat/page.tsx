@@ -374,6 +374,8 @@ function DraftChat({
   const sending = state.requests.send.pending;
   const uploading = state.requests.upload.pending;
   const prevDefaultAgentKey = React.useRef<string | null>(defaultAgentKey);
+  // Target gate for the conversation this draft will create. Off by default, same as the backend.
+  const [targetGate, setTargetGate] = React.useState(false);
 
   // Default to the active agent filter (falling back to Auto) on load and
   // whenever the sidebar agent filter changes.
@@ -390,7 +392,7 @@ function DraftChat({
     if (!msg || !agentKey || sending) return;
     dispatch({ type: "request/started", key: "send" });
     try {
-      const c = await api.createConversation(agentKey, "", llmProfileId);
+      const c = await api.createConversation(agentKey, "", llmProfileId, targetGate);
       await api.sendConversationMessage(c.id, msg);
       onStarted(c);
     } catch (e) {
@@ -408,7 +410,7 @@ function DraftChat({
     if (files.length === 0 || !agentKey || uploading || sending) return;
     dispatch({ type: "request/started", key: "upload" });
     try {
-      const c = await api.createConversation(agentKey, "", llmProfileId);
+      const c = await api.createConversation(agentKey, "", llmProfileId, targetGate);
       const r = await api.chatUpload("session", `conv-${c.id}`, files);
       onStarted(c, { input, attachments: r.attachments });
     } catch (e) {
@@ -470,6 +472,27 @@ function DraftChat({
         selected={llmProfileId}
         onChange={(id) => dispatch({ type: "llmProfileChanged", llmProfileId: id })}
         disabled={sending || uploading}
+        rightSlot={
+          // Target gate for the conversation this draft creates. Carried into createConversation.
+          <div className="flex shrink-0 items-center gap-1.5">
+            <ShieldCheckIcon className={`size-3.5 ${targetGate ? "text-sky-500" : "text-muted-foreground/50"}`} />
+            <label htmlFor="draft-target-gate" className="cursor-pointer text-xs">
+              {t("Target gate")}
+            </label>
+            <Switch
+              id="draft-target-gate"
+              checked={targetGate}
+              disabled={sending || uploading}
+              onCheckedChange={setTargetGate}
+              aria-label={t("Target gate (approve outbound network targets for this conversation)")}
+              title={
+                targetGate
+                  ? t("On: this conversation's agent waits for your approval before reaching a network target.")
+                  : t("Off: this conversation's agent reaches network targets without approval.")
+              }
+            />
+          </div>
+        }
       />
     </>
   );
