@@ -148,6 +148,22 @@ ALTER TABLE company_scope ADD CONSTRAINT ck_company_scope_payload CHECK (
 CREATE INDEX IF NOT EXISTS idx_sv2_domain  ON company_scope(domain)   WHERE kind = 'domain';
 CREATE INDEX IF NOT EXISTS idx_sv2_net     ON company_scope USING GIST(net inet_ops) WHERE kind IN ('ip','cidr');
 CREATE UNIQUE INDEX IF NOT EXISTS uq_sv2_value ON company_scope(company_id, kind, value) WHERE kind IN ('icp','keyword');
+
+-- Company-level egress-only allowlist: hosts a worker may reach that are NOT
+-- company assets/targets (operator-only; see migration 0030). Read live when a
+-- task's sandbox egress allowlist and the target gate's grant set are built,
+-- for every company the task is linked to. Never feeds asset claiming,
+-- coverage, or scan targeting.
+CREATE TABLE IF NOT EXISTS company_egress_allow (
+    id         BIGSERIAL PRIMARY KEY,
+    company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    kind       TEXT NOT NULL CHECK (kind IN ('domain','cidr')),
+    value      TEXT NOT NULL,
+    reason     TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT uq_company_egress_allow UNIQUE (company_id, kind, value)
+);
+CREATE INDEX IF NOT EXISTS idx_company_egress_allow_company ON company_egress_allow(company_id);
 CREATE INDEX IF NOT EXISTS idx_sv2_icp ON company_scope(value) WHERE kind = 'icp';
 CREATE INDEX IF NOT EXISTS idx_sv2_company ON company_scope(company_id);
 

@@ -394,6 +394,16 @@ export interface CompanyScopeMutation {
   warnings?: string[];
 }
 
+// One row of a company's egress-only allowlist: a host a worker may reach that
+// is NOT a company asset/target (no claiming, no coverage, no scan targeting).
+export interface CompanyEgressAllowRow {
+  id: number;
+  kind: "domain" | "cidr";
+  value: string;
+  reason?: string;
+  created_at: string;
+}
+
 // One row of a company's asset scope rules (the single source of truth for ownership).
 export interface ScopeRow {
   id: number;

@@ -174,6 +174,21 @@ func taskSandboxRunInfoChecked(pg *db.DB, dataDir, taskID string) (agent.Sandbox
 				addCIDR(e.Value)
 			}
 		}
+		// Company egress-only allowlist (operator-only, not assets/targets).
+		// Read live: only the operator writes it, so no agent can self-widen,
+		// and an added host takes effect on the next proxy rebuild.
+		allow, err := pg.CompanyEgressAllow(cid)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("company_egress_allow: %w", err))
+		}
+		for _, e := range allow {
+			switch e.Kind {
+			case "domain":
+				addDom(e.Value)
+			case "cidr":
+				addCIDR(e.Value)
+			}
+		}
 	}
 	if rows, err := pg.Query(`SELECT kind, pattern FROM task_intercept_rules WHERE task_id=$1 AND enabled=true AND action='allow'`, tid); err == nil {
 		defer rows.Close()

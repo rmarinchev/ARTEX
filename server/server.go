@@ -916,6 +916,9 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/companies/{id}", perm.Authenticated, s.getCompany)
 	s.handle(mux, "DELETE /api/companies/{id}", perm.Authenticated, s.deleteCompany)
 	s.handle(mux, "POST /api/companies/{id}/scope", perm.Authenticated, s.addCompanyScope)
+	s.handle(mux, "GET /api/companies/{id}/egress-allow", perm.Authenticated, s.listCompanyEgressAllow)
+	s.handle(mux, "POST /api/companies/{id}/egress-allow", perm.Authenticated, s.addCompanyEgressAllow)
+	s.handle(mux, "DELETE /api/companies/{id}/egress-allow/{eid}", perm.Authenticated, s.deleteCompanyEgressAllow)
 	s.handle(mux, "POST /api/companies/reattribute", perm.Authenticated, s.reattribute)
 
 	s.handle(mux, "GET /api/exploration/frontier", perm.Authenticated, s.frontier)

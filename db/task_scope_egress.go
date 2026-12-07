@@ -154,6 +154,16 @@ func (d *DB) TaskEgressGrants(taskID int64) ([]ScopeEgress, error) {
 		for _, e := range entries {
 			add(e.Kind, e.Value)
 		}
+		// Company egress-only allowlist (operator-only). It grants egress, so
+		// the target gate must not demand approval for a host the operator
+		// already allowed. Read live, like the sandbox allowlist assembly.
+		allow, err := d.CompanyEgressAllow(cid)
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range allow {
+			add(e.Kind, e.Value)
+		}
 	}
 	return out, nil
 }

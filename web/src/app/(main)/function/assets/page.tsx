@@ -13,6 +13,7 @@ import {
   type LucideIcon,
   NetworkIcon,
   RefreshCwIcon,
+  ShieldCheckIcon,
   SmartphoneIcon,
   Trash2Icon,
 } from "lucide-react";
@@ -46,6 +47,7 @@ import {
 } from "@/components/ui/dialog";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
   Sheet,
@@ -64,7 +66,7 @@ import { api } from "@/lib/api";
 import { parseCompanyScopeText } from "@/lib/company-scope";
 import { httpHref } from "@/lib/http-href";
 import { httpStatusTone } from "@/lib/status";
-import type { Asset, Company, CompanyScopeRule } from "@/lib/types";
+import type { Asset, Company, CompanyEgressAllowRow, CompanyScopeRule } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useActiveCompanyID } from "@/stores/company/company-store";
 
@@ -370,6 +372,7 @@ export default function AssetsPage() {
                         <div className="flex items-center justify-end gap-1.5">
                           <EditScopeDialog company={c} onSaved={refresh} />
                           <AppendScopeDialog company={c} onSaved={refresh} />
+                          <EgressAllowDialog company={c} />
                           <Button
                             variant="ghost"
                             size="icon"
@@ -1214,6 +1217,165 @@ function AppendScopeDialog({ company, onSaved }: { company: Company; onSaved: ()
           </Button>
           <Button onClick={submit} disabled={busy || parsedScope.rules.length === 0 || parsedScope.errors.length > 0}>
             {busy ? t("Saving…") : t("Append")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// classifyEgressHost splits a host line into an egress-allow entry. A value that
+// parses as an IP or CIDR is kind=cidr; anything else is treated as a domain.
+// The backend re-validates and normalizes, so this only picks the kind.
+function classifyEgressHost(line: string): { kind: "domain" | "cidr"; value: string } {
+  const v = line.trim();
+  const isIpish = /^[0-9a-fA-F:.]+(\/\d{1,3})?$/.test(v) && (v.includes(":") || /^\d{1,3}(\.\d{1,3}){3}(\/\d{1,2})?$/.test(v));
+  return { kind: isIpish ? "cidr" : "domain", value: v };
+}
+
+// EgressAllowDialog edits a company's egress-only allowlist: hosts a worker may
+// reach that are NOT company assets/targets (no claiming, coverage, or scan
+// targeting). Distinct from asset scope above.
+function EgressAllowDialog({ company }: { company: Company }) {
+  const [open, setOpen] = React.useState(false);
+  const [entries, setEntries] = React.useState<CompanyEgressAllowRow[]>([]);
+  const [text, setText] = React.useState("");
+  const [reason, setReason] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const [loading, setLoading] = React.useState(false);
+
+  const load = React.useCallback(async () => {
+    setLoading(true);
+    try {
+      setEntries(await api.companyEgressAllow(company.id));
+    } catch (e) {
+      toast.error(t("Load failed: {error}", { error: String((e as Error)?.message ?? e) }));
+    } finally {
+      setLoading(false);
+    }
+  }, [company.id]);
+
+  React.useEffect(() => {
+    if (!open) return;
+    setText("");
+    setReason("");
+    void load();
+  }, [open, load]);
+
+  const parsed = React.useMemo(
+    () =>
+      text
+        .split("\n")
+        .map((l) => l.trim())
+        .filter(Boolean)
+        .map(classifyEgressHost),
+    [text],
+  );
+
+  const add = async () => {
+    if (parsed.length === 0) {
+      toast.error(t("Enter one host per line"));
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await api.addCompanyEgressAllow(company.id, parsed, reason);
+      if (res.errors?.length) toast.warning(t("Added {count}; {bad} rejected", { count: res.added, bad: res.errors.length }));
+      else toast.success(t("Added {count} egress host(s)", { count: res.added }));
+      setText("");
+      setReason("");
+      await load();
+    } catch (e) {
+      toast.error(t("Save failed: {error}", { error: String((e as Error)?.message ?? e) }));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async (id: number) => {
+    try {
+      await api.deleteCompanyEgressAllow(company.id, id);
+      await load();
+    } catch (e) {
+      toast.error(t("Delete failed: {error}", { error: String((e as Error)?.message ?? e) }));
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-7"
+          aria-label={t("Egress allowlist for {name}", { name: company.name })}
+        >
+          <ShieldCheckIcon className="size-3.5" /> {t("Egress")}
+        </Button>
+      </DialogTrigger>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{t("Egress allowlist · {name}", { name: company.name })}</DialogTitle>
+          <DialogDescription>
+            {t(
+              "Hosts a worker may connect to for recon that are NOT targets - they are never claimed as assets, scanned, or counted in coverage, and they do not trigger the target-approval gate. Use for third-party OSINT sources (e.g. urlscan.io, crt.sh, index.commoncrawl.org). Applies to tasks linked to this company, live.",
+            )}
+          </DialogDescription>
+        </DialogHeader>
+        <div className="flex flex-col gap-3 py-2">
+          <div className="flex flex-col gap-1">
+            <span className="text-xs font-medium text-muted-foreground">{t("Current entries")}</span>
+            {loading ? (
+              <span className="text-xs text-muted-foreground">{t("Loading…")}</span>
+            ) : entries.length === 0 ? (
+              <span className="text-xs text-muted-foreground">{t("None yet.")}</span>
+            ) : (
+              <div className="flex flex-wrap gap-1">
+                {entries.map((e) => (
+                  <Badge key={e.id} variant="secondary" className="gap-1 font-mono text-[11px]">
+                    {e.value}
+                    <button
+                      type="button"
+                      onClick={() => void remove(e.id)}
+                      className="text-muted-foreground hover:text-destructive"
+                      aria-label={t("Remove {value}", { value: e.value })}
+                    >
+                      <Trash2Icon className="size-3" />
+                    </button>
+                  </Badge>
+                ))}
+              </div>
+            )}
+          </div>
+          <FieldGroup>
+            <Field>
+              <FieldLabel htmlFor={`egress-add-${company.id}`}>{t("Add hosts (one per line)")}</FieldLabel>
+              <Textarea
+                id={`egress-add-${company.id}`}
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                placeholder={"urlscan.io\ncrt.sh\nindex.commoncrawl.org\n185.31.122.211"}
+                rows={4}
+                className="font-mono text-xs"
+              />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor={`egress-reason-${company.id}`}>{t("Reason (optional)")}</FieldLabel>
+              <Input
+                id={`egress-reason-${company.id}`}
+                placeholder={t("e.g. passive OSINT data source")}
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+              />
+            </Field>
+          </FieldGroup>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => setOpen(false)} disabled={busy}>
+            {t("Close")}
+          </Button>
+          <Button onClick={add} disabled={busy || parsed.length === 0}>
+            {busy ? t("Saving…") : t("Add")}
           </Button>
         </DialogFooter>
       </DialogContent>

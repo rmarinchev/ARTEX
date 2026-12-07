@@ -29,6 +29,7 @@ import type {
   CommandRecord,
   Company,
   CompanyScopeMutation,
+  CompanyEgressAllowRow,
   CompanyScopeRule,
   Conversation,
   ConvTokenSummary,
@@ -623,6 +624,14 @@ export const api = {
       reason,
       reset: true,
     }),
+  // Company egress-only allowlist: hosts a worker may reach that are NOT company
+  // assets/targets (no claiming, no coverage, no scan targeting).
+  companyEgressAllow: (id: number) =>
+    get<{ entries: CompanyEgressAllowRow[] }>(`/companies/${id}/egress-allow`).then((r) => arr(r.entries)),
+  addCompanyEgressAllow: (id: number, entries: { kind: "domain" | "cidr"; value: string }[], reason = "") =>
+    post<{ added: number; skipped: number; errors?: string[] }>(`/companies/${id}/egress-allow`, { entries, reason }),
+  deleteCompanyEgressAllow: (id: number, entryId: number) =>
+    del<{ deleted: number }>(`/companies/${id}/egress-allow/${entryId}`),
   deleteCompany: (id: number, deleteAssets = false) =>
     http<{ deleted: number; assets_deleted: number }>(`/companies/${id}`, {
       method: "DELETE",

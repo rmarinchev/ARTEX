@@ -270,6 +270,85 @@ func (s *Server) addCompanyScope(w http.ResponseWriter, r *http.Request) {
 }
 
 // =====================================================================
+// Company egress-only allowlist (not assets/targets)
+// GET/POST /api/companies/{id}/egress-allow, DELETE .../{eid}
+// =====================================================================
+
+func (s *Server) listCompanyEgressAllow(w http.ResponseWriter, r *http.Request) {
+	if s.m.pg == nil {
+		writeErr(w, 503, "database unavailable")
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, 400, "invalid company id")
+		return
+	}
+	rows, err := s.m.pg.CompanyEgressAllowRows(id)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"entries": rows})
+}
+
+func (s *Server) addCompanyEgressAllow(w http.ResponseWriter, r *http.Request) {
+	if s.m.pg == nil {
+		writeErr(w, 503, "database unavailable")
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, 400, "invalid company id")
+		return
+	}
+	var req struct {
+		Entries []db.CompanyEgressAllowInput `json:"entries"`
+		Reason  string                       `json:"reason"`
+	}
+	if !decodeCompanyMutationRequest(w, r, &req) {
+		return
+	}
+	added, skipped, errs, err := s.m.pg.AddCompanyEgressAllow(id, req.Entries, req.Reason)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	out := map[string]any{"added": added, "skipped": skipped}
+	if len(errs) > 0 {
+		out["errors"] = errs
+	}
+	writeJSON(w, 200, out)
+}
+
+func (s *Server) deleteCompanyEgressAllow(w http.ResponseWriter, r *http.Request) {
+	if s.m.pg == nil {
+		writeErr(w, 503, "database unavailable")
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, 400, "invalid company id")
+		return
+	}
+	eid, err := strconv.ParseInt(r.PathValue("eid"), 10, 64)
+	if err != nil {
+		writeErr(w, 400, "invalid entry id")
+		return
+	}
+	ok, err := s.m.pg.DeleteCompanyEgressAllow(id, eid)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	if !ok {
+		writeErr(w, 404, "entry not found")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"deleted": 1})
+}
+
+// =====================================================================
 // DELETE /api/companies/{id}
 // =====================================================================
 
