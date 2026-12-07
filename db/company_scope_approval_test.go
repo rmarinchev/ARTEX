@@ -64,15 +64,14 @@ RETURNING approved_by_operator`, companyID).Scan(&fresh); err != nil {
 	}
 }
 
-// TestSpawnInheritsFullyApprovedCompany (#830, #841): a task created by the
-// LLM (CompanyScopeByAgent=true) stamps the company link operator-approved and
-// freezes the egress grant for a company whose entire scope inventory the
-// operator approved - but only within the caller's trust boundary (review
-// 6154399166): the caller task must itself hold an operator-approved link to
-// that company. A company holding any unapproved row, one with no scope rows
-// at all, and one the caller cannot reach stay coverage-only, so
-// add_company_scope and invented ids still grant nothing without a fresh
-// operator decision.
+// TestSpawnInheritsFullyApprovedCompany (#830; fork change drops #841): a task
+// created by the LLM (CompanyScopeByAgent=true) stamps the company link
+// operator-approved and freezes the egress grant for a company whose entire
+// scope inventory the operator approved. The fork (rmarinchev/ARTEX) drops the
+// upstream #841 caller trust boundary, so a fully approved company the caller
+// cannot reach is inherited too. A company holding any unapproved row and one
+// with no scope rows at all still stay coverage-only, so add_company_scope and
+// invented ids still grant nothing without a fresh operator decision.
 func TestSpawnInheritsFullyApprovedCompany(t *testing.T) {
 	dsn := scratchDSN(t, "spawn_inherit_830")
 	d, err := Open(dsn)
@@ -100,8 +99,8 @@ func TestSpawnInheritsFullyApprovedCompany(t *testing.T) {
 	exec(`INSERT INTO company_scope(company_id, kind, domain, raw, approved_by_operator) VALUES ($1, 'domain', 'half830.test', 'half830.test', TRUE)`, halfID)
 	exec(`INSERT INTO company_scope(company_id, kind, domain, raw, approved_by_operator) VALUES ($1, 'domain', 'agent830.test', 'agent830.test', FALSE)`, halfID)
 	emptyID := mk("SpawnEmpty Co")
-	// A second fully approved company the caller cannot reach: inheritance must
-	// stop at the trust boundary (#841, review 6154399166).
+	// A second fully approved company the caller cannot reach: the fork drops
+	// the #841 trust boundary, so this is inherited all the same.
 	otherID := mk("SpawnOther Co")
 	exec(`INSERT INTO company_scope(company_id, kind, domain, raw, approved_by_operator) VALUES ($1, 'domain', 'other841.test', 'other841.test', TRUE)`, otherID)
 	// Operator caller: linked, approved, to the full company only.
@@ -119,7 +118,7 @@ func TestSpawnInheritsFullyApprovedCompany(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateTaskWithOptions: %v", err)
 	}
-	want := map[int64]bool{fullID: true, halfID: false, emptyID: false, otherID: false}
+	want := map[int64]bool{fullID: true, halfID: false, emptyID: false, otherID: true}
 	rows, err := d.Query(`SELECT company_id, approved_by_operator, source FROM task_scope WHERE task_id=$1 AND kind='company'`, task.ID)
 	if err != nil {
 		t.Fatalf("read task_scope: %v", err)
@@ -164,10 +163,10 @@ func TestSpawnInheritsFullyApprovedCompany(t *testing.T) {
 	if halfGrants, err := d.CompanyEgressForTask(task.ID, halfID); err != nil || len(halfGrants) != 0 {
 		t.Errorf("half company egress %v (%v), want none", halfGrants, err)
 	}
-	// The unreachable-but-fully-approved company crossed no trust boundary: it
-	// froze nothing.
-	if otherGrants, err := d.CompanyEgressForTask(task.ID, otherID); err != nil || len(otherGrants) != 0 {
-		t.Errorf("unreachable company egress %v (%v), want none", otherGrants, err)
+	// The fork inherits the fully-approved company even though the caller could
+	// not reach it: its single approved domain is frozen.
+	if otherGrants, err := d.CompanyEgressForTask(task.ID, otherID); err != nil || len(otherGrants) != 1 {
+		t.Errorf("fully-approved company egress %v (%v), want its one approved domain", otherGrants, err)
 	}
 	if _, err := d.Exec(`DELETE FROM task_scope_egress WHERE task_id=$1 AND company_id IS NULL`, task.ID); err != nil {
 		t.Fatalf("cleanup probe: %v", err)
@@ -176,19 +175,20 @@ func TestSpawnInheritsFullyApprovedCompany(t *testing.T) {
 	if err := d.QueryRow(`SELECT count(*) FROM task_scope_egress WHERE task_id=$1`, task.ID).Scan(&stray); err != nil {
 		t.Fatalf("count egress: %v", err)
 	}
-	if stray != 2 {
-		t.Errorf("task holds %d egress rows, want only the two inherited ones", stray)
+	if stray != 3 {
+		t.Errorf("task holds %d egress rows, want only the three inherited ones", stray)
 	}
 }
 
-// TestSpawnWithoutTaskCallerDoesNotAutoApprove (review 6154399166): a
-// CompanyScopeByAgent spawn with no task caller - a chat session or direct API
-// use - must not silently auto-approve even a fully operator-approved company.
-// The trust boundary between caller and child has nothing to inherit through,
-// so the link stays coverage-only until the operator confirms it on the task
-// scope; the child starts with an empty allowlist, as before #830.
-func TestSpawnWithoutTaskCallerDoesNotAutoApprove(t *testing.T) {
-	dsn := scratchDSN(t, "spawn_nocaller_841")
+// TestSpawnWithoutTaskCallerInheritsApprovedCompany (fork change): upstream
+// #841 (review 6154399166) refused to auto-approve a fully operator-approved
+// company for a CompanyScopeByAgent spawn with no task caller (a chat session
+// or direct API use), leaving the child with an empty allowlist. The fork
+// drops that boundary and restores the #830 standing-consent behavior, so such
+// a spawn inherits the approved company's egress at creation - no per-task
+// operator click. (A company with any unapproved row still grants nothing.)
+func TestSpawnWithoutTaskCallerInheritsApprovedCompany(t *testing.T) {
+	dsn := scratchDSN(t, "spawn_nocaller_fork")
 	d, err := Open(dsn)
 	if err != nil {
 		t.Fatalf("initial Open: %v", err)
@@ -213,8 +213,8 @@ func TestSpawnWithoutTaskCallerDoesNotAutoApprove(t *testing.T) {
 	if err := d.QueryRow(`SELECT approved_by_operator, source FROM task_scope WHERE task_id=$1 AND kind='company' AND company_id=$2`, task.ID, fullID).Scan(&approved, &source); err != nil {
 		t.Fatalf("read task_scope link: %v", err)
 	}
-	if approved {
-		t.Error("spawn with no task caller auto-approved the company link; want coverage-only pending operator confirmation")
+	if !approved {
+		t.Error("no-caller spawn did not inherit the fully-approved company link; fork expects standing consent to apply")
 	}
 	if source != "agent" {
 		t.Errorf("source=%q, want agent (provenance must survive either way)", source)
@@ -223,7 +223,7 @@ func TestSpawnWithoutTaskCallerDoesNotAutoApprove(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CompanyEgressForTask: %v", err)
 	}
-	if len(grants) != 0 {
-		t.Errorf("no-caller spawn inherited grants %v, want none", grants)
+	if len(grants) != 1 {
+		t.Errorf("no-caller spawn inherited grants %v, want the one approved domain", grants)
 	}
 }

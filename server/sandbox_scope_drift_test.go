@@ -334,12 +334,11 @@ func TestSandboxScopeDriftBlockedAcrossProxyWebFetchAndBrowser(t *testing.T) {
 
 	// Agent-spawned task (spawn_task sets CompanyScopeByAgent=true) inherits a
 	// company whose whole inventory the operator approved (#830, on top of
-	// migration 0025) through the caller's trust boundary (#841, review
-	// 6154399166): tCaller holds the operator-approved link to opComp, so its
-	// spawn carries opComp's operator-entered domain and canary IP instead of
-	// the empty allowlist that made every connection from a chat-spawned task
-	// 403. Provenance stays agent; the approval column records that the
-	// consent predates the spawn.
+	// migration 0025): its spawn carries opComp's operator-entered domain and
+	// canary IP instead of the empty allowlist that made every connection from a
+	// chat-spawned task 403. Provenance stays agent; the approval column records
+	// that the consent predates the spawn. (tCaller also holds the approved link
+	// here; the fork no longer requires it - see the no-caller case below.)
 	tCaller, err := pg.CreateTaskWithOptions("caller-"+suffix, "goal", db.TaskCreateOptions{
 		CompanyIDs: []int64{opCompID},
 	})
@@ -424,11 +423,11 @@ VALUES ($1, 'domain', $2, $2, false)`, halfID, "agent-row-"+suffix+".test"); err
 	if len(info7.ScopeDomains) != 0 || len(info7.ScopeCIDRs) != 0 {
 		t.Fatalf("company without scope rows must grant no egress: domains=%v cidrs=%v", info7.ScopeDomains, info7.ScopeCIDRs)
 	}
-	// Same fully approved company as case 4, spawn with no task caller (chat
-	// session or direct API): the trust boundary has nothing to inherit
-	// through, so nothing is auto-approved silently - the child keeps the
-	// empty allowlist until the operator confirms the link (#841, review
-	// 6154399166).
+	// Same fully approved company as case 4, spawn with NO task caller (chat
+	// session or direct API). FORK CHANGE (rmarinchev/ARTEX): the upstream #841
+	// trust boundary is dropped, so standing operator consent applies here too -
+	// the no-caller spawn inherits opComp's egress at creation instead of
+	// starting with the empty allowlist.
 	tNoCaller, err := pg.CreateTaskWithOptions("nocaller-"+suffix, "goal", db.TaskCreateOptions{
 		CompanyIDs:          []int64{opCompID},
 		CompanyScopeByAgent: true,
@@ -436,11 +435,16 @@ VALUES ($1, 'domain', $2, $2, false)`, halfID, "agent-row-"+suffix+".test"); err
 	if err != nil {
 		t.Fatalf("CreateTaskWithOptions nocaller-spawn: %v", err)
 	}
-	info8, proxy8, wf8, br8 := buildEnforcers(t, tNoCaller.ID)
-	if len(info8.ScopeDomains) != 0 || len(info8.ScopeCIDRs) != 0 {
-		t.Fatalf("spawn without a task caller must stay coverage-only: domains=%v cidrs=%v", info8.ScopeDomains, info8.ScopeCIDRs)
+	info8, proxy8, wf8, _ := buildEnforcers(t, tNoCaller.ID)
+	if !containsStr(info8.ScopeDomains, opCompDom) || !containsStr(info8.ScopeCIDRs, canaryHost+"/32") {
+		t.Fatalf("no-caller spawn must inherit the fully approved company (fork): domains=%v cidrs=%v", info8.ScopeDomains, info8.ScopeCIDRs)
 	}
-	assertAllDenied(t, "no-caller-spawn", "http://api."+opCompDom+"/v1", proxy8, wf8, br8)
+	if code, err := proxy8("http://api." + opCompDom + "/v1"); err != nil || code != http.StatusOK {
+		t.Fatalf("proxy should allow the inherited company subdomain for a no-caller spawn, got code=%d err=%v", code, err)
+	}
+	if ok, body := wf8(canaryURL); !ok || !strings.Contains(body, "CANARY_REACHED") {
+		t.Fatalf("WebFetch should allow the inherited company IP for a no-caller spawn, got ok=%v body=%q", ok, body)
+	}
 }
 
 func containsStr(list []string, want string) bool {

@@ -10,11 +10,13 @@ import (
 	"github.com/Autumn-27/artex/db"
 )
 
-// TestEmptyEgressScopeWarning covers the chat-spawn scope trap of issue #830:
-// spawn_task stamps the company link approved_by_operator=false, so the task
-// starts with an empty sandbox egress allowlist and every connection from the
-// sandbox is denied, with nothing in the UI saying why. The engine must warn
-// loudly when a task carries scope rows whose allowlist still comes up empty.
+// TestEmptyEgressScopeWarning covers the empty-allowlist warning of issue #830:
+// a task can carry company scope rows yet still resolve to an empty sandbox
+// egress allowlist (every connection denied, nothing in the UI saying why), and
+// the engine must warn loudly when that happens. In the fork a chat-spawned
+// task against a FULLY operator-approved company inherits egress, so the trap
+// only remains for a company the operator has not fully approved - which is
+// what Case 1 exercises.
 func TestEmptyEgressScopeWarning(t *testing.T) {
 	dsn := strings.TrimSpace(os.Getenv("ARTEX_PG_DSN"))
 	if dsn == "" {
@@ -43,11 +45,20 @@ func TestEmptyEgressScopeWarning(t *testing.T) {
 		return emptyEgressScopeWarning(pg, taskID, info)
 	}
 
-	// Case 1, the trap: a chat-spawned task carries the company link stamped by
-	// the agent (approved_by_operator=false). The allowlist is empty and the
-	// operator must hear about it.
+	// Case 1, the trap: a chat-spawned task against a company the operator has
+	// NOT fully approved (one unapproved scope row). The fork does not inherit
+	// it, the allowlist is empty, and the operator must hear about it.
+	trapCompID, _, _, _, _, err := pg.Companies().CreateCompanyWithScope(
+		"EmptyEgressTrapCo-"+suffix, "",
+		[]db.ScopeInput{{Kind: "cidr", Value: "203.0.113.128/25"}},
+		"test fixture",
+		false,
+	)
+	if err != nil {
+		t.Fatalf("CreateCompanyWithScope(trap): %v", err)
+	}
 	trap, err := pg.CreateTaskWithOptions("empty-egress-trap-"+suffix, "goal", db.TaskCreateOptions{
-		CompanyIDs:          []int64{compID},
+		CompanyIDs:          []int64{trapCompID},
 		CompanyScopeByAgent: true,
 	})
 	if err != nil {

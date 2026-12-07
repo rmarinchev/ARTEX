@@ -37,6 +37,14 @@ func TestEmptyEgressWarningOncePerStart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateCompanyWithScope: %v", err)
 	}
+	// A company the operator has NOT fully approved: the fork does not inherit
+	// its egress, so an agent-stamped link still yields an empty allowlist and
+	// the #830 warning still fires.
+	trapCo, _, _, _, _, err := m.pg.Companies().CreateCompanyWithScope("WarnOnceTrapCo-"+suffix, "",
+		[]db.ScopeInput{{Kind: "cidr", Value: "203.0.113.128/25"}}, "test fixture", false)
+	if err != nil {
+		t.Fatalf("CreateCompanyWithScope(trap): %v", err)
+	}
 
 	newTask := func(t *testing.T, name string, opts db.TaskCreateOptions) *Task {
 		t.Helper()
@@ -84,9 +92,10 @@ func TestEmptyEgressWarningOncePerStart(t *testing.T) {
 		return warn, off
 	}
 
-	// The trap of #830: the agent stamped the company link, nothing is approved.
+	// The trap of #830: the agent stamped the link of a not-fully-approved
+	// company, so nothing grants egress.
 	t.Run("agent stamped company warns once per start", func(t *testing.T) {
-		task := newTask(t, "warn-once-trap", db.TaskCreateOptions{CompanyIDs: []int64{approvedCo}, CompanyScopeByAgent: true})
+		task := newTask(t, "warn-once-trap", db.TaskCreateOptions{CompanyIDs: []int64{trapCo}, CompanyScopeByAgent: true})
 		e := newEngine(t, sandbox.ModeRequired, task)
 		if logs := run(t, e, task, 3); logs != 1 {
 			t.Errorf("3 Run calls wrote %d warning log lines, want 1", logs)
@@ -109,7 +118,7 @@ func TestEmptyEgressWarningOncePerStart(t *testing.T) {
 	// The engine already runs the task (its own start is where the warning
 	// belongs), so every later Run is a nudge and never warns.
 	t.Run("already started task never warns on a nudge", func(t *testing.T) {
-		task := newTask(t, "warn-once-started", db.TaskCreateOptions{CompanyIDs: []int64{approvedCo}, CompanyScopeByAgent: true})
+		task := newTask(t, "warn-once-started", db.TaskCreateOptions{CompanyIDs: []int64{trapCo}, CompanyScopeByAgent: true})
 		e := newEngine(t, sandbox.ModeRequired, task)
 		e.started.Store(task.ID, true)
 		if logs := run(t, e, task, 3); logs != 0 {
