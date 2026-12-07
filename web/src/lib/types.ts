@@ -774,6 +774,7 @@ export interface Conversation {
   llm_profile_id?: number;
   pinned?: boolean;
   pinned_at?: string | null;
+  target_gate?: boolean; // per-conversation opt-in of the target approval gate for the chat agent's own tool reaches
   created_at: string;
   updated_at: string;
 }

@@ -15,6 +15,7 @@ import {
   PinIcon,
   PinOffIcon,
   PlusIcon,
+  ShieldCheckIcon,
   Square,
   Trash2Icon,
   XIcon,
@@ -52,6 +53,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
+import { Switch } from "@/components/ui/switch";
 import { useQueryState } from "@/hooks/use-query-state";
 import { useSideQuestions } from "@/hooks/use-side-questions";
 import { intlLocale, t } from "@/i18n";
@@ -518,6 +520,29 @@ function ChatView({
     }
   }
 
+  // Per-conversation target gate. Optimistic so the switch is instant; a failure reverts and
+  // toasts. The backend reads the flag at the start of each turn, so a change applies next turn.
+  const [targetGate, setTargetGate] = React.useState(conv.target_gate === true);
+  const [gateBusy, setGateBusy] = React.useState(false);
+  React.useEffect(() => {
+    setTargetGate(conv.target_gate === true);
+  }, [conv.id, conv.target_gate]);
+
+  async function toggleTargetGate(next: boolean) {
+    setGateBusy(true);
+    setTargetGate(next); // optimistic
+    try {
+      const updated = await api.setConversationTargetGate(conv.id, next);
+      setTargetGate(updated.target_gate === true);
+      onConvUpdated();
+    } catch (e) {
+      setTargetGate(conv.target_gate === true); // revert
+      toast.error(t("Failed to change target gate: {error}", { error: (e as Error).message }));
+    } finally {
+      setGateBusy(false);
+    }
+  }
+
   // conversation-scoped detail fetcher for the reused Transcript renderer.
   const fetchDetail = React.useCallback((seq: number) => api.conversationMsgDetail(conv.id, seq), [conv.id]);
 
@@ -766,6 +791,28 @@ function ChatView({
         )}
         {running && <LiveBadge />}
         <SideQuestionButton side={side} />
+        {/* Per-conversation target gate: when on, the chat agent's own tool reaches to network
+            targets wait for your approval. Read at the start of each turn, so it applies next turn. */}
+        <div className="flex shrink-0 items-center gap-1.5">
+          <ShieldCheckIcon
+            className={`size-3.5 ${targetGate ? "text-sky-500" : "text-muted-foreground/50"}`}
+          />
+          <label htmlFor={`conv-target-gate-${conv.id}`} className="cursor-pointer text-xs">
+            {t("Target gate")}
+          </label>
+          <Switch
+            id={`conv-target-gate-${conv.id}`}
+            checked={targetGate}
+            disabled={gateBusy}
+            onCheckedChange={(checked) => void toggleTargetGate(checked)}
+            aria-label={t("Target gate (approve outbound network targets for this conversation)")}
+            title={
+              targetGate
+                ? t("On: this conversation's agent waits for your approval before reaching a network target. Applies from the next turn.")
+                : t("Off: this conversation's agent reaches network targets without approval. Applies from the next turn.")
+            }
+          />
+        </div>
         <div className="text-muted-foreground ml-auto flex min-w-0 max-w-full items-center justify-end gap-x-3 gap-y-1 text-xs max-sm:w-full max-sm:flex-wrap">
           {tokenTotal.turns > 0 && (
             <span title={t("Agent loop turns (model calls)")} className="tabular-nums">
